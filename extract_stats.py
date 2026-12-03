@@ -313,3 +313,16 @@ def main():
                 processed_ws.append_row([video_id, league, title, now_utc])
                 processed_ids.add(video_id)
                 processed_this_run += 1
+                print(
+                    f"  Done! Added {len(stats.get('player_stats', []))} players "
+                    f"and {len(stats.get('team_stats', []))} team rows."
+                )
+
+            except Exception as exc:
+                print(f"  ERROR processing {title}: {exc}")
+            finally:
+                shutil.rmtree(work_dir, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

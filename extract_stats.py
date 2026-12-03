@@ -39,6 +39,21 @@ EXCLUDED_COMPETITIONS = [
     "mls", "friendly", "pre-season", "preseason", "#shorts", "shorts"
 ]
 
+PL_TEAMS = [
+    "arsenal", "aston villa", "birmingham", "bournemouth", "brentford",
+    "brighton", "chelsea", "coventry", "crystal palace", "fulham",
+    "leeds", "leicester", "liverpool", "manchester city", "man city",
+    "manchester united", "man united", "man utd", "newcastle",
+    "nottingham forest", "southampton", "tottenham", "spurs", "west ham"
+]
+
+LALIGA_TEAMS = [
+    "athletic club", "athletic bilbao", "atletico madrid", "atletico",
+    "barcelona", "barca", "celta vigo", "celta", "cordoba", "deportivo",
+    "elche", "espanyol", "getafe", "girona", "las palmas", "levante",
+    "mallorca", "osasuna", "real betis", "betis", "real madrid",
+    "real sociedad", "sevilla", "valencia", "villarreal"
+]
 
 def get_gspread_client():
     creds_json = os.environ["GOOGLE_CREDENTIALS_JSON"]
@@ -63,12 +78,24 @@ def get_or_create_processed_tab(spreadsheet):
 def detect_league(title, summary):
     text = unidecode(f"{title} {summary}").lower()
 
+    # 1. Block cups, European competitions, MLS, and Shorts first
     if any(keyword in text for keyword in EXCLUDED_COMPETITIONS):
         return None
 
-    if "premier league" in text:
+    # 2. Check explicit league names and common abbreviations
+    if any(tag in text for tag in ["premier league", "epl", " pl "]):
         return "Premier League"
-    if "la liga" in text or "laliga" in text:
+    if any(tag in text for tag in ["la liga", "laliga"]):
+        return "La Liga"
+
+    # 3. Safe fallback: match if 2+ clubs from the same league appear in the title
+    title_clean = unidecode(title).lower()
+    pl_matches = sum(1 for team in PL_TEAMS if team in title_clean)
+    if pl_matches >= 2:
+        return "Premier League"
+
+    laliga_matches = sum(1 for team in LALIGA_TEAMS if team in title_clean)
+    if laliga_matches >= 2:
         return "La Liga"
 
     return None

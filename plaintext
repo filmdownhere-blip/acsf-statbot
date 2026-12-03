@@ -1,6 +1,0 @@
-asf-statbot/
-├── .github/
-│   └── workflows/
-│       └── daily_stats.yml
-├── extract_stats.py
-└── requirements.txt

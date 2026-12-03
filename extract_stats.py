@@ -83,3 +83,5 @@ def parse_matchday(title, summary):
 
 
 def download_tail_and_extract_frames(video_url, work_dir):
+    # 1. Get video duration
+    dur_cmd = ["yt-dlp", "--no-warnings", "--print", "duration", video_url]

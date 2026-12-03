@@ -1,0 +1,7 @@
+yt-dlp
+google-genai
+gspread
+google-auth
+feedparser
+unidecode
+Pillow

@@ -17,7 +17,7 @@ PLAYLISTS = {
 }
 
 MAX_VIDEOS_PER_RUN = 10  # Caps each run to stay comfortably within free-tier rate limits
-GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 CLIP_TAIL_SECONDS = 240  # Only analyze the last 4 minutes of each match when duration is known
 
 PLAYER_TAB_NAME = "Individual Player Log"

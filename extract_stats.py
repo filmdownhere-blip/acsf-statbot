@@ -82,8 +82,19 @@ def fetch_playlist_videos(playlist_url):
 
 
 def download_tail_and_extract_frames(video_url, work_dir):
-    dur_cmd = ["yt-dlp", "--no-warnings", "--print", "duration", video_url]
-    dur_res = subprocess.run(dur_cmd, capture_output=True, text=True, check=True)
+    cookies_args = []
+    cookies_text = os.environ.get("YOUTUBE_COOKIES", "").strip()
+    if cookies_text:
+        cookies_path = os.path.join(work_dir, "cookies.txt")
+        with open(cookies_path, "w", encoding="utf-8") as f:
+            f.write(cookies_text)
+        cookies_args = ["--cookies", cookies_path]
+
+    dur_cmd = ["yt-dlp", "--no-warnings", *cookies_args, "--print", "duration", video_url]
+    dur_res = subprocess.run(dur_cmd, capture_output=True, text=True)
+    if dur_res.returncode != 0:
+        raise RuntimeError(dur_res.stderr.strip() or "yt-dlp failed to get duration")
+
     duration = int(float(dur_res.stdout.strip()))
     start_sec = max(0, duration - CLIP_TAIL_SECONDS)
 
@@ -91,12 +102,15 @@ def download_tail_and_extract_frames(video_url, work_dir):
     dl_cmd = [
         "yt-dlp",
         "--no-warnings",
+        *cookies_args,
         "--download-sections", f"*{start_sec}-inf",
         "-f", "bestvideo[height<=720][ext=mp4]/best[height<=720]",
         "-o", clip_path,
         video_url,
     ]
-    subprocess.run(dl_cmd, check=True)
+    dl_res = subprocess.run(dl_cmd, capture_output=True, text=True)
+    if dl_res.returncode != 0:
+        raise RuntimeError(dl_res.stderr.strip() or "yt-dlp failed to download clip")
 
     frame_pattern = os.path.join(work_dir, "frame_%03d.jpg")
     ff_cmd = [

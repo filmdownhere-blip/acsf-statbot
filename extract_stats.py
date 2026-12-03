@@ -216,4 +216,94 @@ def append_player_log(ws, players, league):
             clean_num(p.get("distance_sprinted_km")),
             clean_num(p.get("saves")),
             clean_num(p.get("yellow_cards")),
-            clean_num(p.
+            clean_num(p.get("red_cards")),
+        ])
+    ws.append_rows(rows, value_input_option="USER_ENTERED")
+
+
+def append_team_log(ws, teams):
+    if not teams:
+        return
+    rows = []
+    for t in teams:
+        rows.append([
+            clean_str(t.get("team")),
+            clean_str(t.get("opponent")),
+            clean_num(t.get("possession")),
+            clean_num(t.get("ball_recovery_time_seconds")),
+            clean_num(t.get("shots")),
+            clean_num(t.get("expected_goals")),
+            clean_num(t.get("passes")),
+            clean_num(t.get("penalty_kicks")),
+            clean_num(t.get("avg_team_distance_covered_km")),
+            clean_num(t.get("avg_team_distance_sprinted_km")),
+        ])
+    ws.append_rows(rows, value_input_option="USER_ENTERED")
+
+
+def main():
+    gc = get_gspread_client()
+    gemini_client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+
+    spreadsheet = gc.open_by_key(os.environ["MASTER_SHEET_ID"])
+    player_ws = spreadsheet.worksheet(PLAYER_TAB_NAME)
+    team_ws = spreadsheet.worksheet(TEAM_TAB_NAME)
+    processed_ws = get_or_create_processed_tab(spreadsheet)
+    processed_ids = set(processed_ws.col_values(1)[1:])
+
+    processed_this_run = 0
+
+    for league, playlist_url in PLAYLISTS.items():
+        if processed_this_run >= MAX_VIDEOS_PER_RUN:
+            break
+
+        videos = fetch_playlist_videos(playlist_url)
+        print(f"Found {len(videos)} videos in {league} playlist.")
+
+        for video in videos:
+            if processed_this_run >= MAX_VIDEOS_PER_RUN:
+                print(
+                    f"Reached cap of {MAX_VIDEOS_PER_RUN} videos for this run. "
+                    "Remaining videos will process next run."
+                )
+                break
+
+            video_id = video["id"]
+            title = video["title"]
+            duration = video["duration"]
+            video_url = video["url"]
+
+            if video_id in processed_ids:
+                print(f"Already processed ({league}): {title}")
+                continue
+
+            print(f"Processing [{league}] {title} ({video_id})...")
+            try:
+                stats = extract_stats_with_gemini(
+                    gemini_client, video_url, duration, title, league
+                )
+                players = stats.get("player_stats", [])
+                teams = stats.get("team_stats", [])
+
+                if not players and not teams:
+                    print(f"  WARNING: Gemini returned empty stats for {title}, skipping.")
+                    continue
+
+                append_player_log(player_ws, players, league)
+                append_team_log(team_ws, teams)
+
+                now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                processed_ws.append_row([video_id, league, title, now_utc])
+                processed_ids.add(video_id)
+                processed_this_run += 1
+                print(f"  Done! Added {len(players)} players and {len(teams)} team rows.")
+
+                # Brief pause between videos to stay polite to Gemini rate limits
+                time.sleep(4)
+
+            except Exception as exc:
+                print(f"  ERROR processing {title}: {exc}")
+
+
+if __name__ == "__main__":
+    main()

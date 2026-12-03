@@ -2,9 +2,9 @@ name: Daily ASF Stats Extractor
 
 on:
   schedule:
-    # Runs every day at 06:00 UTC (adjust as needed)
+    # Runs every day at 06:00 UTC
     - cron: '0 6 * * *'
-  workflow_dispatch: # Allows you to trigger a run manually from the Actions tab
+  workflow_dispatch:
 
 jobs:
   extract-and-update:
@@ -32,6 +32,5 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GOOGLE_CREDENTIALS_JSON: ${{ secrets.GOOGLE_CREDENTIALS_JSON }}
-          PL_SHEET_ID: '1aAWqOOP8kJqKFZh36ix_-0FbFKZqP8r6DxJoVu_TuOE'
-          LALIGA_SHEET_ID: '1-Q_MVOXrPLfo2GC2XlGspYITi8GYBmDGP89I1htHf5I'
+          MASTER_SHEET_ID: '14oYJVnkb_r_PKOF4VC9XJ5wWF2VN7n4bwJttkWVY_pQ'
         run: python extract_stats.py

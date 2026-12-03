@@ -1,7 +1,6 @@
 import glob
 import json
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -15,9 +14,11 @@ from PIL import Image, ImageChops, ImageStat
 from unidecode import unidecode
 
 # --- CONFIGURATION ---
-CHANNEL_ID = "UCCjgQDXRfWW_FWuyPX6GmSw"  # @ArmchairSoccerFederation
-CHANNEL_VIDEOS_URL = f"https://www.youtube.com/channel/{CHANNEL_ID}/videos"
-SEASON_START_YYYYMMDD = "20260801"
+PLAYLISTS = {
+    "Premier League": "https://www.youtube.com/playlist?list=PLKfiOy8tEK8M",
+    "La Liga": "https://www.youtube.com/playlist?list=PLcOLUPfqT1cE",
+}
+
 MAX_VIDEOS_PER_RUN = 10  # Caps each run to avoid Gemini API rate limits while catching up
 
 GEMINI_MODEL = "gemini-2.5-flash"
@@ -27,33 +28,6 @@ MAX_FRAMES_TO_SEND = 45  # Cap unique frames sent to Gemini per video
 
 PLAYER_TAB_NAME = "Individual Player Log"
 TEAM_TAB_NAME = "Team Stat Log"
-
-EXCLUDED_COMPETITIONS = [
-    "ucl", "champions league",
-    "uel", "europa league",
-    "uecl", "conference league",
-    "fa cup", "carabao", "efl cup", "league cup",
-    "copa del rey", "supercopa", "super cup", "community shield",
-    "mls", "friendly", "pre-season", "preseason",
-    "#shorts", "shorts", "#twitch", "twitch"
-]
-
-PL_TEAMS = [
-    "arsenal", "aston villa", "birmingham", "bournemouth", "brentford",
-    "brighton", "chelsea", "coventry", "crystal palace", "fulham",
-    "leeds", "leicester", "liverpool", "manchester city", "man city",
-    "manchester united", "man united", "man utd", "newcastle",
-    "nottingham forest", "nott'm forest", "nottm forest",
-    "southampton", "tottenham", "spurs", "west ham"
-]
-
-LALIGA_TEAMS = [
-    "athletic club", "athletic bilbao", "atletico madrid", "atletico",
-    "barcelona", "barca", "celta vigo", "celta", "cordoba", "deportivo",
-    "elche", "espanyol", "getafe", "girona", "las palmas", "levante",
-    "mallorca", "osasuna", "real betis", "betis", "real madrid",
-    "real sociedad", "sevilla", "valencia", "villarreal"
-]
 
 
 def get_gspread_client():
@@ -76,46 +50,15 @@ def get_or_create_processed_tab(spreadsheet):
     return ws
 
 
-def detect_league(title, summary):
-    text = unidecode(f"{title} {summary}").lower()
-
-    # 1. Block cups, European competitions, MLS, Shorts, and Twitch clips
-    if any(keyword in text for keyword in EXCLUDED_COMPETITIONS):
-        return None
-
-    # 2. Check explicit league names and common abbreviations
-    if any(tag in text for tag in ["premier league", "epl", " pl "]):
-        return "Premier League"
-    if any(tag in text for tag in ["la liga", "laliga"]):
-        return "La Liga"
-
-    # 3. Safe fallback: match "Team A vs Team B" or "Team A v Team B"
-    title_clean = unidecode(title).lower()
-    if not re.search(r"\b(vs\.?|v)\b", title_clean):
-        return None
-
-    pl_matches = sum(1 for team in PL_TEAMS if team in title_clean)
-    if pl_matches >= 2:
-        return "Premier League"
-
-    laliga_matches = sum(1 for team in LALIGA_TEAMS if team in title_clean)
-    if laliga_matches >= 2:
-        return "La Liga"
-
-    return None
-
-
-def fetch_channel_videos_since(start_yyyymmdd):
-    """Fetches all channel videos uploaded on or after start_yyyymmdd."""
+def fetch_playlist_videos(playlist_url):
+    """Fetches all video IDs and titles from a YouTube playlist."""
     cmd = [
         "yt-dlp",
         "--no-warnings",
         "--ignore-errors",
-        "--skip-download",
-        "--lazy-playlist",
-        "--break-match-filter", f"upload_date>={start_yyyymmdd}",
+        "--flat-playlist",
         "--dump-json",
-        CHANNEL_VIDEOS_URL,
+        playlist_url,
     ]
     res = subprocess.run(cmd, capture_output=True, text=True)
     videos = []
@@ -130,10 +73,8 @@ def fetch_channel_videos_since(start_yyyymmdd):
                 continue
             videos.append({
                 "id": vid_id,
-                "title": data.get("title", ""),
-                "summary": data.get("description", ""),
-                "url": data.get("webpage_url") or f"https://www.youtube.com/watch?v={vid_id}",
-                "upload_date": data.get("upload_date", ""),
+                "title": data.get("title", "Untitled"),
+                "url": f"https://www.youtube.com/watch?v={vid_id}",
             })
         except json.JSONDecodeError:
             continue
@@ -215,7 +156,7 @@ Return ONLY a valid JSON object matching this exact schema:
       "player_name": "Full Name",
       "team": "Team Name",
       "opponent": "Opponent Team Name",
-      "match rating": 7.5,
+      "match_rating": 7.5,
       "minutes_played": 90,
       "shots": 3,
       "goals": 1,
@@ -334,55 +275,41 @@ def main():
     processed_ws = get_or_create_processed_tab(spreadsheet)
     processed_ids = set(processed_ws.col_values(1)[1:])
 
-    videos = fetch_channel_videos_since(SEASON_START_YYYYMMDD)
-    print(f"Found {len(videos)} videos uploaded on or after {SEASON_START_YYYYMMDD}.")
-
     processed_this_run = 0
-    for video in reversed(videos):
+
+    for league, playlist_url in PLAYLISTS.items():
         if processed_this_run >= MAX_VIDEOS_PER_RUN:
-            print(f"Reached cap of {MAX_VIDEOS_PER_RUN} videos for this run. Remaining videos will process next run.")
             break
 
-        video_id = video["id"]
-        title = video["title"]
-        summary = video["summary"]
-        video_url = video["url"]
+        videos = fetch_playlist_videos(playlist_url)
+        print(f"Found {len(videos)} videos in {league} playlist.")
 
-        league = detect_league(title, summary)
-        if not league:
-            print(f"Skipping non-PL/La Liga video: {title}")
-            continue
+        for video in videos:
+            if processed_this_run >= MAX_VIDEOS_PER_RUN:
+                print(f"Reached cap of {MAX_VIDEOS_PER_RUN} videos for this run. Remaining videos will process next run.")
+                break
 
-        if video_id in processed_ids:
-            print(f"Already processed: {title}")
-            continue
+            video_id = video["id"]
+            title = video["title"]
+            video_url = video["url"]
 
-        print(f"Processing [{league}] {title} ({video_id})...")
-        work_dir = tempfile.mkdtemp(prefix="asf_")
-        try:
-            images = download_tail_and_extract_frames(video_url, work_dir)
-            if not images:
-                print(f"  No frames extracted for {title}, skipping.")
+            if video_id in processed_ids:
+                print(f"Already processed ({league}): {title}")
                 continue
 
-            stats = extract_stats_with_gemini(gemini_client, images, title, league)
-            append_player_log(player_ws, stats.get("player_stats", []), league)
-            append_team_log(team_ws, stats.get("team_stats", []))
+            print(f"Processing [{league}] {title} ({video_id})...")
+            work_dir = tempfile.mkdtemp(prefix="asf_")
+            try:
+                images = download_tail_and_extract_frames(video_url, work_dir)
+                if not images:
+                    print(f"  No frames extracted for {title}, skipping.")
+                    continue
 
-            now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-            processed_ws.append_row([video_id, league, title, now_utc])
-            processed_ids.add(video_id)
-            processed_this_run += 1
-            print(
-                f"  Done! Added {len(stats.get('player_stats', []))} players "
-                f"and {len(stats.get('team_stats', []))} team rows."
-            )
+                stats = extract_stats_with_gemini(gemini_client, images, title, league)
+                append_player_log(player_ws, stats.get("player_stats", []), league)
+                append_team_log(team_ws, stats.get("team_stats", []))
 
-        except Exception as exc:
-            print(f"  ERROR processing {title}: {exc}")
-        finally:
-            shutil.rmtree(work_dir, ignore_errors=True)
-
-
-if __name__ == "__main__":
-    main()
+                now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                processed_ws.append_row([video_id, league, title, now_utc])
+                processed_ids.add(video_id)
+                processed_this_run += 1

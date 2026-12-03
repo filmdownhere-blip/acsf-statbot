@@ -1,12 +1,12 @@
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 from datetime import datetime, timezone
 
-import feedparser
 import gspread
 from google import genai
 from google.genai import types
@@ -16,10 +16,11 @@ from unidecode import unidecode
 
 # --- CONFIGURATION ---
 CHANNEL_ID = "UCCjgQDXRfWW_FWuyPX6GmSw"  # @ArmchairSoccerFederation
-RSS_URL = f"https://www.youtube.com/feeds/videos.xml?channel_id={CHANNEL_ID}"
-GEMINI_MODEL = "gemini-2.5-flash"
+CHANNEL_VIDEOS_URL = f"https://www.youtube.com/channel/{CHANNEL_ID}/videos"
+SEASON_START_YYYYMMDD = "20260801"
+MAX_VIDEOS_PER_RUN = 10  # Caps each run to avoid Gemini API rate limits while catching up
 
-# Extended tail + faster sampling to catch scrolling Player Performance screens
+GEMINI_MODEL = "gemini-2.5-flash"
 CLIP_TAIL_SECONDS = 240  # Last 4 minutes of each video
 FRAME_INTERVAL_SECONDS = 2  # 1 frame every 2 seconds
 MAX_FRAMES_TO_SEND = 45  # Cap unique frames sent to Gemini per video
@@ -27,16 +28,14 @@ MAX_FRAMES_TO_SEND = 45  # Cap unique frames sent to Gemini per video
 PLAYER_TAB_NAME = "Individual Player Log"
 TEAM_TAB_NAME = "Team Stat Log"
 
-# Adjust this date to whenever the 2026-27 season started on the channel
-SEASON_START_DATE = datetime(2026, 8, 1, tzinfo=timezone.utc)
-
 EXCLUDED_COMPETITIONS = [
     "ucl", "champions league",
     "uel", "europa league",
     "uecl", "conference league",
     "fa cup", "carabao", "efl cup", "league cup",
     "copa del rey", "supercopa", "super cup", "community shield",
-    "mls", "friendly", "pre-season", "preseason", "#shorts", "shorts"
+    "mls", "friendly", "pre-season", "preseason",
+    "#shorts", "shorts", "#twitch", "twitch"
 ]
 
 PL_TEAMS = [
@@ -44,7 +43,8 @@ PL_TEAMS = [
     "brighton", "chelsea", "coventry", "crystal palace", "fulham",
     "leeds", "leicester", "liverpool", "manchester city", "man city",
     "manchester united", "man united", "man utd", "newcastle",
-    "nottingham forest", "southampton", "tottenham", "spurs", "west ham"
+    "nottingham forest", "nott'm forest", "nottm forest",
+    "southampton", "tottenham", "spurs", "west ham"
 ]
 
 LALIGA_TEAMS = [
@@ -54,6 +54,7 @@ LALIGA_TEAMS = [
     "mallorca", "osasuna", "real betis", "betis", "real madrid",
     "real sociedad", "sevilla", "valencia", "villarreal"
 ]
+
 
 def get_gspread_client():
     creds_json = os.environ["GOOGLE_CREDENTIALS_JSON"]
@@ -78,7 +79,7 @@ def get_or_create_processed_tab(spreadsheet):
 def detect_league(title, summary):
     text = unidecode(f"{title} {summary}").lower()
 
-    # 1. Block cups, European competitions, MLS, and Shorts first
+    # 1. Block cups, European competitions, MLS, Shorts, and Twitch clips
     if any(keyword in text for keyword in EXCLUDED_COMPETITIONS):
         return None
 
@@ -88,8 +89,11 @@ def detect_league(title, summary):
     if any(tag in text for tag in ["la liga", "laliga"]):
         return "La Liga"
 
-    # 3. Safe fallback: match if 2+ clubs from the same league appear in the title
+    # 3. Safe fallback: match "Team A vs Team B" or "Team A v Team B"
     title_clean = unidecode(title).lower()
+    if not re.search(r"\b(vs\.?|v)\b", title_clean):
+        return None
+
     pl_matches = sum(1 for team in PL_TEAMS if team in title_clean)
     if pl_matches >= 2:
         return "Premier League"
@@ -99,6 +103,41 @@ def detect_league(title, summary):
         return "La Liga"
 
     return None
+
+
+def fetch_channel_videos_since(start_yyyymmdd):
+    """Fetches all channel videos uploaded on or after start_yyyymmdd."""
+    cmd = [
+        "yt-dlp",
+        "--no-warnings",
+        "--ignore-errors",
+        "--skip-download",
+        "--lazy-playlist",
+        "--break-match-filter", f"upload_date>={start_yyyymmdd}",
+        "--dump-json",
+        CHANNEL_VIDEOS_URL,
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    videos = []
+    for line in res.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            data = json.loads(line)
+            vid_id = data.get("id", "")
+            if not vid_id:
+                continue
+            videos.append({
+                "id": vid_id,
+                "title": data.get("title", ""),
+                "summary": data.get("description", ""),
+                "url": data.get("webpage_url") or f"https://www.youtube.com/watch?v={vid_id}",
+                "upload_date": data.get("upload_date", ""),
+            })
+        except json.JSONDecodeError:
+            continue
+    return videos
 
 
 def download_tail_and_extract_frames(video_url, work_dir):
@@ -234,7 +273,6 @@ def append_player_log(ws, players, league):
         return
     rows = []
     for p in players:
-        # Exact column order for "Individual Player Log" (24 columns)
         rows.append([
             clean_str(p.get("player_name")),
             clean_str(p.get("team")),
@@ -269,7 +307,6 @@ def append_team_log(ws, teams):
         return
     rows = []
     for t in teams:
-        # Exact column order for "Team Stat Log" (10 columns)
         rows.append([
             clean_str(t.get("team")),
             clean_str(t.get("opponent")),
@@ -295,20 +332,19 @@ def main():
     processed_ws = get_or_create_processed_tab(spreadsheet)
     processed_ids = set(processed_ws.col_values(1)[1:])
 
-    feed = feedparser.parse(RSS_URL)
-    print(f"Found {len(feed.entries)} recent videos in RSS feed.")
+    videos = fetch_channel_videos_since(SEASON_START_YYYYMMDD)
+    print(f"Found {len(videos)} videos uploaded on or after {SEASON_START_YYYYMMDD}.")
 
-    for entry in reversed(feed.entries):
-        if hasattr(entry, "published_parsed") and entry.published_parsed:
-            published_dt = datetime(*entry.published_parsed[:6], tzinfo=timezone.utc)
-            if published_dt < SEASON_START_DATE:
-                print(f"Skipping pre-26/27 video: {entry.title}")
-                continue
+    processed_this_run = 0
+    for video in reversed(videos):
+        if processed_this_run >= MAX_VIDEOS_PER_RUN:
+            print(f"Reached cap of {MAX_VIDEOS_PER_RUN} videos for this run. Remaining videos will process next run.")
+            break
 
-        video_id = entry.yt_videoid
-        title = entry.title
-        summary = getattr(entry, "summary", "")
-        video_url = entry.link
+        video_id = video["id"]
+        title = video["title"]
+        summary = video["summary"]
+        video_url = video["url"]
 
         league = detect_league(title, summary)
         if not league:
@@ -334,6 +370,7 @@ def main():
             now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
             processed_ws.append_row([video_id, league, title, now_utc])
             processed_ids.add(video_id)
+            processed_this_run += 1
             print(
                 f"  Done! Added {len(stats.get('player_stats', []))} players "
                 f"and {len(stats.get('team_stats', []))} team rows."

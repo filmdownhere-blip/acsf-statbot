@@ -2,8 +2,8 @@ name: Daily ASF Stats Extractor
 
 on:
   schedule:
-    # Runs every day at 06:00 UTC
-    - cron: '0 6 * * *'
+    # Runs every 3 hours at :17 past the hour (avoids top-of-the-hour GitHub queues)
+    - cron: '17 */3 * * *'
   workflow_dispatch:
 
 jobs:

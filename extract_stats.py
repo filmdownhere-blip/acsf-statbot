@@ -130,7 +130,8 @@ SOURCES = [
     },
 ]
 
-MAX_VIDEOS_PER_RUN = 10  # Caps each run to stay comfortably within API quotas
+MAX_VIDEOS_PER_RUN = 25     # Total matches per run
+MAX_VIDEOS_PER_SOURCE = 5   # Max matches per playlist per run so all leagues get turns
 GEMINI_MODEL = "gemini-3.5-flash-lite"
 CLIP_TAIL_SECONDS = 240  # Only analyze the last 4 minutes of each match when duration is known
 
@@ -416,11 +417,18 @@ def main():
         videos = fetch_playlist_videos(playlist_url)
         print(f"[{label}] Found {len(videos)} videos in playlist.")
 
+        processed_this_source = 0
         for video in videos:
             if processed_this_run >= MAX_VIDEOS_PER_RUN:
                 print(
                     f"Reached cap of {MAX_VIDEOS_PER_RUN} videos for this run. "
                     "Remaining videos will process next run."
+                )
+                break
+            if processed_this_source >= MAX_VIDEOS_PER_SOURCE:
+                print(
+                    f"  Reached per-playlist cap ({MAX_VIDEOS_PER_SOURCE}) for {label}, "
+                    "moving to next playlist."
                 )
                 break
 
@@ -451,6 +459,7 @@ def main():
                 target["processed_ws"].append_row([video_id, competition, title, now_utc])
                 target["processed_ids"].add(video_id)
                 processed_this_run += 1
+                processed_this_source += 1
                 print(f"  Done! Added {len(players)} players and {len(teams)} team rows.")
 
                 time.sleep(4)

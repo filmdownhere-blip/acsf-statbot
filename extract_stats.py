@@ -1,197 +1,35 @@
 import json
 import os
-import subprocess
+import re
 import time
-from datetime import datetime, timezone
+from difflib import get_close_matches
 
 import gspread
+import yt_dlp
 from google import genai
 from google.genai import types
 from google.oauth2.service_account import Credentials
 from unidecode import unidecode
 
-# --- CONFIGURATION ---
-SOURCES = [
-    # Sheet 1: 14oYJVnkb_r_PKOF4VC9XJ5wWF2VN7n4bwJttkWVY_pQ (2026-27)
-    {
-        "label": "26/27 Premier League",
-        "competition": "Premier League",
-        "playlist_url": "https://www.youtube.com/playlist?list=PLKfiOy8tEK8M",
-        "sheet_id": "14oYJVnkb_r_PKOF4VC9XJ5wWF2VN7n4bwJttkWVY_pQ",
-        "active": True,
-    },
-    {
-        "label": "26/27 La Liga",
-        "competition": "La Liga",
-        "playlist_url": "https://www.youtube.com/playlist?list=PLcOLUPfqT1cE",
-        "sheet_id": "14oYJVnkb_r_PKOF4VC9XJ5wWF2VN7n4bwJttkWVY_pQ",
-        "active": True,
-    },
-    {
-        "label": "26/27 UEFA Champions League",
-        "competition": "UEFA Champions League",
-        "playlist_url": "https://www.youtube.com/playlist?list=PLNZNtJzc_fnY",
-        "sheet_id": "14oYJVnkb_r_PKOF4VC9XJ5wWF2VN7n4bwJttkWVY_pQ",
-        "active": True,
-    },
-    {
-        "label": "26/27 UEFA Europa League",
-        "competition": "UEFA Europa League",
-        "playlist_url": "https://www.youtube.com/playlist?list=PLQe4JtPjFAYI",
-        "sheet_id": "14oYJVnkb_r_PKOF4VC9XJ5wWF2VN7n4bwJttkWVY_pQ",
-        "active": True,
-    },
-    {
-        "label": "26/27 UEFA Conference League",
-        "competition": "UEFA Conference League",
-        "playlist_url": "https://www.youtube.com/playlist?list=PLRwmMtgHUFGo",
-        "sheet_id": "14oYJVnkb_r_PKOF4VC9XJ5wWF2VN7n4bwJttkWVY_pQ",
-        "active": True,
-    },
-    # Sheet 2: 1UZOSvDCDdBuZdOAs1DTRx-FmmBF8NrDFpMKftZ-PXAo
-    {
-        "label": "Sheet 2 - Premier League",
-        "competition": "Premier League",
-        "playlist_url": "https://www.youtube.com/playlist?list=PLZB-UL3wRqnA",
-        "sheet_id": "1UZOSvDCDdBuZdOAs1DTRx-FmmBF8NrDFpMKftZ-PXAo",
-        "active": True,
-    },
-    {
-        "label": "Sheet 2 - La Liga",
-        "competition": "La Liga",
-        "playlist_url": "https://www.youtube.com/playlist?list=PLUo2L7kMV5Fs",
-        "sheet_id": "1UZOSvDCDdBuZdOAs1DTRx-FmmBF8NrDFpMKftZ-PXAo",
-        "active": True,
-    },
-    {
-        "label": "Sheet 2 - UEFA Champions League",
-        "competition": "UEFA Champions League",
-        "playlist_url": "https://www.youtube.com/playlist?list=PLPCl8I-LpgRI",
-        "sheet_id": "1UZOSvDCDdBuZdOAs1DTRx-FmmBF8NrDFpMKftZ-PXAo",
-        "active": True,
-    },
-    {
-        "label": "Sheet 2 - UEFA Europa League",
-        "competition": "UEFA Europa League",
-        "playlist_url": "https://www.youtube.com/playlist?list=PLcEPBJHnBoso",
-        "sheet_id": "1UZOSvDCDdBuZdOAs1DTRx-FmmBF8NrDFpMKftZ-PXAo",
-        "active": True,
-    },
-    {
-        "label": "Sheet 2 - UEFA Conference League",
-        "competition": "UEFA Conference League",
-        "playlist_url": "https://www.youtube.com/playlist?list=PLPOS3XXhuhsM",
-        "sheet_id": "1UZOSvDCDdBuZdOAs1DTRx-FmmBF8NrDFpMKftZ-PXAo",
-        "active": True,
-    },
-    # Sheet 3: 1VLr_rUijC01Gj6cjjwlZ4Llxilg2Mzlajqc2DRrKA0o
-    {
-        "label": "Sheet 3 - Premier League",
-        "competition": "Premier League",
-        "playlist_url": "https://www.youtube.com/playlist?list=PLNMvGVSAWqUE",
-        "sheet_id": "1VLr_rUijC01Gj6cjjwlZ4Llxilg2Mzlajqc2DRrKA0o",
-        "active": True,
-    },
-    {
-        "label": "Sheet 3 - La Liga",
-        "competition": "La Liga",
-        "playlist_url": "https://www.youtube.com/playlist?list=PLRvvZjjrAhgk",
-        "sheet_id": "1VLr_rUijC01Gj6cjjwlZ4Llxilg2Mzlajqc2DRrKA0o",
-        "active": True,
-    },
-    {
-        "label": "Sheet 3 - UEFA Champions League",
-        "competition": "UEFA Champions League",
-        "playlist_url": "https://www.youtube.com/playlist?list=PLPataS_aEHMs",
-        "sheet_id": "1VLr_rUijC01Gj6cjjwlZ4Llxilg2Mzlajqc2DRrKA0o",
-        "active": True,
-    },
-    {
-        "label": "Sheet 3 - UEFA Europa League",
-        "competition": "UEFA Europa League",
-        "playlist_url": "https://www.youtube.com/playlist?list=PLVrEBAZh5m1k",
-        "sheet_id": "1VLr_rUijC01Gj6cjjwlZ4Llxilg2Mzlajqc2DRrKA0o",
-        "active": True,
-    },
-    {
-        "label": "Sheet 3 - UEFA Conference League",
-        "competition": "UEFA Conference League",
-        "playlist_url": "https://www.youtube.com/playlist?list=PLFBCYGGqvZbY",
-        "sheet_id": "1VLr_rUijC01Gj6cjjwlZ4Llxilg2Mzlajqc2DRrKA0o",
-        "active": True,
-    },
-    # Sheet 4: 1q-RVpFK-9jdZ0brBA-D3V9yMQH_tP0hvebApouJZdd8
-    {
-        "label": "Sheet 4 - UEFA Champions League",
-        "competition": "UEFA Champions League",
-        "playlist_url": "https://www.youtube.com/playlist?list=PLR8HwsHbYfaI",
-        "sheet_id": "1q-RVpFK-9jdZ0brBA-D3V9yMQH_tP0hvebApouJZdd8",
-        "active": True,
-    },
-]
+# ==============================================================================
+# 1. CONFIGURATION (COPY YOUR EXISTING ID & PLAYLISTS HERE)
+# ==============================================================================
+SPREADSHEET_ID = "PASTE_YOUR_STATS_SPREADSHEET_ID_HERE"
+ROSTER_DB_ID = "1ROrjdF3MCoOifuzHcdYro_heeiDpVH50ocQPyh0aNPg"
 
-MAX_VIDEOS_PER_RUN = 25     # Total matches per run
-MAX_VIDEOS_PER_SOURCE = 5   # Max matches per playlist per run so all leagues get turns
-GEMINI_MODEL = "gemini-3.5-flash-lite"
-CLIP_TAIL_SECONDS = 240  # Only analyze the last 4 minutes of each match when duration is known
+# Format: {"Competition Name": "https://www.youtube.com/playlist?list=..."}
+PLAYLISTS = {
+    "26/27 Premier League": "PASTE_PLAYLIST_URL_HERE",
+    # Add your other active playlists here
+}
 
-PLAYER_TAB_NAME = "Individual Player Log"
-TEAM_TAB_NAME = "Team Stat Log"
+MAX_VIDEOS_PER_PLAYLIST = 5
+MAX_VIDEOS_PER_RUN = 15
+PLAYER_NAME_COL = 1  # Column A in Roster Database
 
-
-def get_gspread_client():
-    creds_json = os.environ["GOOGLE_CREDENTIALS_JSON"]
-    creds_dict = json.loads(creds_json)
-    scopes = [
-        "https://www.googleapis.com/auth/spreadsheets",
-        "https://www.googleapis.com/auth/drive",
-    ]
-    creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
-    return gspread.authorize(creds)
-
-
-def get_or_create_processed_tab(spreadsheet):
-    try:
-        ws = spreadsheet.worksheet("Processed Videos")
-    except gspread.WorksheetNotFound:
-        ws = spreadsheet.add_worksheet(title="Processed Videos", rows=500, cols=4)
-        ws.append_row(["Video ID", "Competition", "Title", "Processed At (UTC)"])
-    return ws
-
-
-def fetch_playlist_videos(playlist_url):
-    """Fetches video IDs, titles, and durations from a YouTube playlist without downloading."""
-    cmd = [
-        "yt-dlp",
-        "--no-warnings",
-        "--ignore-errors",
-        "--flat-playlist",
-        "--dump-json",
-        playlist_url,
-    ]
-    res = subprocess.run(cmd, capture_output=True, text=True)
-    videos = []
-    for line in res.stdout.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            data = json.loads(line)
-            vid_id = data.get("id", "")
-            if not vid_id:
-                continue
-            videos.append({
-                "id": vid_id,
-                "title": data.get("title", "Untitled"),
-                "duration": data.get("duration"),
-                "url": f"https://www.youtube.com/watch?v={vid_id}",
-            })
-        except json.JSONDecodeError:
-            continue
-    return videos
-
-from unidecode import unidecode
-
+# ==============================================================================
+# 2. TEAM ALIASES & ROSTER TAB MAPPING
+# ==============================================================================
 TEAM_ALIASES = {
     # --- England ---
     "bournemouth": "AFC Bournemouth",
@@ -355,288 +193,298 @@ TEAM_ALIASES = {
     "bremen": "Werder Bremen",
 }
 
+ROSTER_TAB_MAP = {
+    "AFC Bournemouth": "Bournemouth",
+    "Brighton": "Brighton & Hove Albion",
+    "Leeds United": "Leeds",
+    "Tottenham": "Tottenham Hotspur",
+    "West Ham": "West Ham United",
+    "Athletic Club": "Athletic Bilbao",
+    "Atletico de Madrid": "Atlético Madrid",
+    "Celta": "Celta Vigo",
+    "Cordoba CF": "Cordoba",
+    "Elche CF": "Elche",
+    "FC Barcelona": "Barcelona",
+    "Getafe CF": "Getafe",
+    "Girona FC": "Girona",
+    "Levante UD": "Levante",
+    "RC Deportivo": "Deportivo",
+    "RCD Espanyol": "Espanyol",
+    "RCD Mallorca": "Mallorca",
+    "CA Osasuna": "Osasuna",
+    "Sevilla FC": "Sevilla",
+    "UD Las Palmas": "Las Palmas",
+    "Valencia CF": "Valencia",
+    "Villarreal CF": "Villarreal",
+    "Bayern Munich": "Baryern Munich",
+    "Eintracht Frankfurt": "Eintract Frankfurt",
+    "FC Augsburg": "FC Ausburg",
+}
 
+_roster_cache = {}
+
+
+# ==============================================================================
+# 3. NAME NORMALIZATION & ROSTER LOOKUP
+# ==============================================================================
 def normalize_team(name: str) -> str:
     if not name:
         return ""
     key = unidecode(name).strip().lower()
     return TEAM_ALIASES.get(key, unidecode(name).strip())
 
-def extract_stats_with_gemini(client, video_url, duration, title, competition):
-    prompt = f"""
-You are extracting detailed post-match soccer video game stats from the end of this YouTube match video.
-Video Title: "{title}"
-Competition: "{competition}"
 
-Focus strictly on the post-match summary screens at the end of the video (Match Facts / Team Stats AND Player Performance screens).
-Return ONLY a valid JSON object matching this exact schema:
+def get_team_roster(roster_spreadsheet, canonical_team: str) -> list[str]:
+    """Fetches and caches a team's player list from Column A, Row 3 down to INELIGIBLE."""
+    if canonical_team in _roster_cache:
+        return _roster_cache[canonical_team]
 
-{{
-  "team_stats": [
-    {{
-      "team": "Team Name",
-      "opponent": "Opponent Team Name",
-      "possession": 54,
-      "ball_recovery_time_seconds": 12.4,
-      "shots": 14,
-      "expected_goals": 2.1,
-      "expected_goals_against": 1.3,
-      "passes": 148,
-      "penalty_kicks": 0,
-      "avg_team_distance_covered_km": 9.8,
-      "avg_team_distance_sprinted_km": 1.4
-    }}
-  ],
-  "player_stats": [
-    {{
-      "player_name": "Full Name",
-      "team": "Team Name",
-      "opponent": "Opponent Team Name",
-      "match_rating": 7.5,
-      "minutes_played": 90,
-      "shots": 3,
-      "goals": 1,
-      "shot_accuracy_pct": 67,
-      "passes": 32,
-      "assists": 0,
-      "pass_accuracy_pct": 88,
-      "dribbles": 5,
-      "dribble_success_rate_pct": 80,
-      "tackles": 2,
-      "tackle_success_rate_pct": 50,
-      "offsides": 0,
-      "fouls_committed": 1,
-      "possession_won": 4,
-      "possession_lost": 6,
-      "distance_covered_km": 10.2,
-      "distance_sprinted_km": 1.6,
-      "saves": 0,
-      "yellow_cards": 0,
-      "red_cards": 0
-    }}
-  ]
-}}
+    tab_name = ROSTER_TAB_MAP.get(canonical_team, canonical_team)
+    try:
+        ws = roster_spreadsheet.worksheet(tab_name)
+        raw_names = ws.col_values(PLAYER_NAME_COL)
+
+        players = []
+        for cell in raw_names[2:]:  # Row 3 is index 2
+            clean = cell.strip()
+            if clean.upper().startswith("INELIGIBLE"):
+                break
+            if clean:
+                players.append(clean)
+
+        _roster_cache[canonical_team] = players
+        return players
+    except Exception as e:
+        print(f"Warning: Could not load roster tab '{tab_name}': {e}")
+        _roster_cache[canonical_team] = []
+        return []
+
+
+def resolve_player_from_roster(raw_name: str, canonical_team: str, roster_spreadsheet) -> str:
+    """Matches abbreviated ('A. Adli') or misspelled ('Antonio Ailva') names to the live roster."""
+    clean = raw_name.strip()
+    if not clean:
+        return clean
+
+    roster = get_team_roster(roster_spreadsheet, canonical_team)
+    if not roster:
+        return clean
+
+    norm_map = {unidecode(p).lower(): p for p in roster}
+    clean_norm = unidecode(clean).lower()
+
+    # 1. Exact match (accent-insensitive)
+    if clean_norm in norm_map:
+        return norm_map[clean_norm]
+
+    # 2. First-initial match (e.g., "A. Adli" -> "Amine Adli")
+    initial_match = re.match(r"^([a-z])\.?\s+(.+)$", clean_norm)
+    if initial_match:
+        initial, last_name = initial_match.group(1), initial_match.group(2)
+        candidates = [
+            full for norm, full in norm_map.items()
+            if norm.startswith(initial) and norm.endswith(" " + last_name)
+        ]
+        if len(candidates) == 1:
+            return candidates[0]
+
+    # 3. Single last-name match (e.g., "Adli" -> "Amine Adli", if unique on team)
+    if " " not in clean_norm:
+        candidates = [
+            full for norm, full in norm_map.items()
+            if norm.endswith(" " + clean_norm)
+        ]
+        if len(candidates) == 1:
+            return candidates[0]
+
+    # 4. Fuzzy typo match (e.g., "Antonio Ailva" -> "Antonio Silva")
+    close = get_close_matches(clean_norm, list(norm_map.keys()), n=1, cutoff=0.82)
+    if close:
+        return norm_map[close[0]]
+
+    return clean
+
+
+# ==============================================================================
+# 4. GOOGLE SHEETS & YOUTUBE HELPERS
+# ==============================================================================
+def connect_google_sheets():
+    creds_json = os.environ["GOOGLE_CREDENTIALS_JSON"]
+    creds_dict = json.loads(creds_json)
+    scopes = ["https://www.googleapis.com/auth/spreadsheets"]
+    creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
+    return gspread.authorize(creds)
+
+
+def get_playlist_videos(playlist_url: str) -> list[dict]:
+    ydl_opts = {
+        "extract_flat": True,
+        "quiet": True,
+        "no_warnings": True,
+    }
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(playlist_url, download=False)
+        return info.get("entries", []) if info else []
+
+
+# ==============================================================================
+# 5. GEMINI EXTRACTION
+# ==============================================================================
+EXTRACTION_PROMPT = """
+Watch the end-of-match stats screens in this football/soccer video game match and extract:
+1. Team stats for both teams.
+2. Individual player stats for every player shown.
 
 Rules:
-- Remove accents/diacritics from player and team names (e.g., "Martin Odegaard", "Atletico Madrid").
-- "team_stats" should contain 2 entries: one for each side in the match. Set "expected_goals_against" to the opponent's expected goals if visible.
-- For any numeric stat NOT visible anywhere in the post-match screens, return null (do NOT guess or invent numbers).
-- Strip "%" or "km" units from numeric values (e.g., return 88 instead of "88%", and 10.2 instead of "10.2 km").
-- Combine stats for the same player if they appear across multiple screens rather than creating duplicate player entries.
+- Always output full official club names (e.g., "Nottingham Forest" instead of "Nott'm Forest", "Newcastle United" instead of "Newcastle Utd", "Tottenham" instead of "Spurs").
+- Whenever a player's full first and last name is visible or unambiguous, output the full name instead of a first initial (e.g., "Amine Adli" instead of "A. Adli").
+- Return ONLY valid JSON matching this exact schema:
+{
+  "teams": [
+    {
+      "team": "Team Name",
+      "goals": 0,
+      "possession": 50,
+      "shots": 0,
+      "shots_on_target": 0,
+      "xg": 0.0,
+      "passes": 0,
+      "tackles": 0,
+      "pass_accuracy": 0
+    }
+  ],
+  "players": [
+    {
+      "player_name": "Full Name",
+      "team": "Team Name",
+      "match_rating": 0.0,
+      "minutes_played": 90,
+      "shots": 0,
+      "goals": 0,
+      "shot_accuracy": 0,
+      "passes": 0,
+      "assists": 0,
+      "pass_accuracy": 0
+    }
+  ]
+}
 """
 
-    video_meta = None
-    if duration and float(duration) > CLIP_TAIL_SECONDS:
-        start_sec = int(float(duration)) - CLIP_TAIL_SECONDS
-        end_sec = int(float(duration))
-        video_meta = types.VideoMetadata(
-            start_offset=f"{start_sec}s",
-            end_offset=f"{end_sec}s",
-        )
 
-    video_part = types.Part(
-        file_data=types.FileData(
-            file_uri=video_url,
-            mime_type="video/mp4",
+def extract_stats_from_video(client: genai.Client, video_url: str) -> dict:
+    response = client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=types.Content(
+            parts=[
+                types.Part(file_data=types.FileData(file_uri=video_url)),
+                types.Part(text=EXTRACTION_PROMPT),
+            ]
         ),
-        video_metadata=video_meta,
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            temperature=0.1,
+        ),
     )
-
-    last_err = None
-    for attempt in range(1, 5):
-        try:
-            response = client.models.generate_content(
-                model=GEMINI_MODEL,
-                contents=[video_part, types.Part.from_text(text=prompt)],
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    temperature=0.1,
-                ),
-            )
-            data = json.loads(response.text)
-            if isinstance(data, list):
-                data = data[0] if data else {}
-            if not isinstance(data, dict):
-                return {}
-            return data
-        except Exception as exc:
-            last_err = exc
-            wait_sec = 15 * (2 ** (attempt - 1))  # 15s, 30s, 60s, 120s
-            print(f"    Attempt {attempt}/4 failed ({exc}). Retrying in {wait_sec}s...")
-            time.sleep(wait_sec)
-
-    raise RuntimeError(f"Gemini failed after 4 attempts: {last_err}")
+    return json.loads(response.text)
 
 
-def clean_str(val):
-    return unidecode(str(val or "")).strip()
-
-
-def clean_num(val):
-    if val is None or val == "":
-        return ""
-    return val
-
-
-def append_player_log(ws, players, competition):
-    if not players or not isinstance(players, list):
-        return
-    rows = []
-    for p in players:
-        if not isinstance(p, dict):
-            continue
-        rows.append([
-            clean_str(p.get("player_name")),
-            clean_str(p.get("team")),
-            competition,
-            clean_str(p.get("opponent")),
-            clean_num(p.get("match_rating")),
-            clean_num(p.get("minutes_played")),
-            clean_num(p.get("shots")),
-            clean_num(p.get("goals")),
-            clean_num(p.get("shot_accuracy_pct")),
-            clean_num(p.get("passes")),
-            clean_num(p.get("assists")),
-            clean_num(p.get("pass_accuracy_pct")),
-            clean_num(p.get("dribbles")),
-            clean_num(p.get("dribble_success_rate_pct")),
-            clean_num(p.get("tackles")),
-            clean_num(p.get("tackle_success_rate_pct")),
-            clean_num(p.get("offsides")),
-            clean_num(p.get("fouls_committed")),
-            clean_num(p.get("possession_won")),
-            clean_num(p.get("possession_lost")),
-            clean_num(p.get("distance_covered_km")),
-            clean_num(p.get("distance_sprinted_km")),
-            clean_num(p.get("saves")),
-            clean_num(p.get("yellow_cards")),
-            clean_num(p.get("red_cards")),
-        ])
-    if rows:
-        ws.append_rows(rows, value_input_option="USER_ENTERED")
-
-
-def append_team_log(ws, teams, competition):
-    if not teams or not isinstance(teams, list):
-        return
-
-    # Build a lookup of each team's xG so we can populate Expected Goals Against if omitted
-    xg_by_team = {}
-    for t in teams:
-        if isinstance(t, dict):
-            t_name = clean_str(t.get("team")).lower()
-            xg_val = t.get("expected_goals")
-            if t_name and xg_val is not None and xg_val != "":
-                xg_by_team[t_name] = xg_val
-
-    rows = []
-    for t in teams:
-        if not isinstance(t, dict):
-            continue
-        opp_key = clean_str(t.get("opponent")).lower()
-        xga_val = t.get("expected_goals_against")
-        if (xga_val is None or xga_val == "") and opp_key in xg_by_team:
-            xga_val = xg_by_team[opp_key]
-
-        rows.append([
-            clean_str(t.get("team")),
-            clean_str(t.get("opponent")),
-            competition,
-            clean_num(t.get("possession")),
-            clean_num(t.get("ball_recovery_time_seconds")),
-            clean_num(t.get("shots")),
-            clean_num(t.get("expected_goals")),
-            clean_num(xga_val),
-            clean_num(t.get("passes")),
-            clean_num(t.get("penalty_kicks")),
-            clean_num(t.get("avg_team_distance_covered_km")),
-            clean_num(t.get("avg_team_distance_sprinted_km")),
-        ])
-    if rows:
-        ws.append_rows(rows, value_input_option="USER_ENTERED")
-
-
+# ==============================================================================
+# 6. MAIN RUNNER
+# ==============================================================================
 def main():
-    gc = get_gspread_client()
-    gemini_client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    gc = connect_google_sheets()
+    stats_sheet = gc.open_by_key(SPREADSHEET_ID)
+    roster_db = gc.open_by_key(ROSTER_DB_ID)
 
-    sheet_cache = {}
-    processed_this_run = 0
+    team_log = stats_sheet.worksheet("Team Stat Log")
+    player_log = stats_sheet.worksheet("Individual Player Log")
 
-    for source in SOURCES:
-        if not source.get("active", True):
-            continue
-        if processed_this_run >= MAX_VIDEOS_PER_RUN:
+    # Track already-processed video URLs from the last column of Team Stat Log
+    existing_rows = team_log.get_all_values()
+    processed_urls = {row[-1].strip() for row in existing_rows[1:] if row and row[-1].strip()}
+
+    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    total_processed = 0
+
+    for competition, playlist_url in PLAYLISTS.items():
+        if total_processed >= MAX_VIDEOS_PER_RUN:
+            print(f"Reached per-run cap ({MAX_VIDEOS_PER_RUN}). Stopping.")
             break
 
-        label = source["label"]
-        competition = source["competition"]
-        playlist_url = source["playlist_url"]
-        sheet_id = source["sheet_id"]
+        print(f"Checking playlist: {competition}")
+        entries = get_playlist_videos(playlist_url)
+        playlist_count = 0
 
-        if sheet_id not in sheet_cache:
-            ss = gc.open_by_key(sheet_id)
-            processed_ws = get_or_create_processed_tab(ss)
-            sheet_cache[sheet_id] = {
-                "player_ws": ss.worksheet(PLAYER_TAB_NAME),
-                "team_ws": ss.worksheet(TEAM_TAB_NAME),
-                "processed_ws": processed_ws,
-                "processed_ids": set(processed_ws.col_values(1)[1:]),
-            }
-
-        target = sheet_cache[sheet_id]
-        videos = fetch_playlist_videos(playlist_url)
-        print(f"[{label}] Found {len(videos)} videos in playlist.")
-
-        processed_this_source = 0
-        for video in videos:
-            if processed_this_run >= MAX_VIDEOS_PER_RUN:
-                print(
-                    f"Reached cap of {MAX_VIDEOS_PER_RUN} videos for this run. "
-                    "Remaining videos will process next run."
-                )
-                break
-            if processed_this_source >= MAX_VIDEOS_PER_SOURCE:
-                print(
-                    f"  Reached per-playlist cap ({MAX_VIDEOS_PER_SOURCE}) for {label}, "
-                    "moving to next playlist."
-                )
+        for entry in entries:
+            if playlist_count >= MAX_VIDEOS_PER_PLAYLIST or total_processed >= MAX_VIDEOS_PER_RUN:
                 break
 
-            video_id = video["id"]
-            title = video["title"]
-            duration = video["duration"]
-            video_url = video["url"]
+            video_id = entry.get("id")
+            if not video_id:
+                continue
+            video_url = f"https://www.youtube.com/watch?v={video_id}"
 
-            if video_id in target["processed_ids"]:
+            if video_url in processed_urls:
                 continue
 
-            print(f"Processing [{label}] {title} ({video_id})...")
+            print(f"  Processing: {entry.get('title', video_id)} ({video_url})")
             try:
-                stats = extract_stats_with_gemini(
-                    gemini_client, video_url, duration, title, competition
-                )
-                players = stats.get("player_stats", []) if isinstance(stats, dict) else []
-                teams = stats.get("team_stats", []) if isinstance(stats, dict) else []
+                data = extract_stats_from_video(client, video_url)
 
-                if not players and not teams:
-                    print(f"  WARNING: Gemini returned empty stats for {title}, skipping.")
-                    continue
+                # --- Write Team Stat Log rows ---
+                team_rows = []
+                for t in data.get("teams", []):
+                    clean_team = normalize_team(t.get("team", ""))
+                    team_rows.append([
+                        clean_team,
+                        competition,
+                        t.get("goals", 0),
+                        t.get("possession", 0),
+                        t.get("shots", 0),
+                        t.get("shots_on_target", 0),
+                        t.get("xg", 0.0),
+                        t.get("passes", 0),
+                        t.get("tackles", 0),
+                        t.get("pass_accuracy", 0),
+                        video_url,
+                    ])
+                if team_rows:
+                    team_log.append_rows(team_rows, value_input_option="USER_ENTERED")
 
-                append_player_log(target["player_ws"], players, competition)
-                append_team_log(target["team_ws"], teams, competition)
+                # --- Write Individual Player Log rows ---
+                player_rows = []
+                for p in data.get("players", []):
+                    clean_team = normalize_team(p.get("team", ""))
+                    clean_player = resolve_player_from_roster(
+                        p.get("player_name", ""), clean_team, roster_db
+                    )
+                    player_rows.append([
+                        clean_player,
+                        clean_team,
+                        competition,
+                        p.get("match_rating", 0.0),
+                        p.get("minutes_played", 0),
+                        p.get("shots", 0),
+                        p.get("goals", 0),
+                        p.get("shot_accuracy", 0),
+                        p.get("passes", 0),
+                        p.get("assists", 0),
+                        p.get("pass_accuracy", 0),
+                        video_url,
+                    ])
+                if player_rows:
+                    player_log.append_rows(player_rows, value_input_option="USER_ENTERED")
 
-                now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-                target["processed_ws"].append_row([video_id, competition, title, now_utc])
-                target["processed_ids"].add(video_id)
-                processed_this_run += 1
-                processed_this_source += 1
-                print(f"  Done! Added {len(players)} players and {len(teams)} team rows.")
+                processed_urls.add(video_url)
+                playlist_count += 1
+                total_processed += 1
+                print(f"  Done! Added {len(team_rows)} teams and {len(player_rows)} players.")
+                time.sleep(2)
 
-                time.sleep(4)
+            except Exception as e:
+                print(f"  Error processing {video_url}: {e}")
 
-            except Exception as exc:
-                print(f"  ERROR processing {title}: {exc}")
+    print(f"Run complete. Total new videos processed: {total_processed}")
 
 
 if __name__ == "__main__":

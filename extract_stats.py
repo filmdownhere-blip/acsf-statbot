@@ -12,20 +12,199 @@ from google.oauth2.service_account import Credentials
 from unidecode import unidecode
 
 # ==============================================================================
-# 1. CONFIGURATION (COPY YOUR EXISTING ID & PLAYLISTS HERE)
+# 1. CONFIGURATION & SOURCES
 # ==============================================================================
-SPREADSHEET_ID = "PASTE_YOUR_STATS_SPREADSHEET_ID_HERE"
 ROSTER_DB_ID = "1ROrjdF3MCoOifuzHcdYro_heeiDpVH50ocQPyh0aNPg"
-
-# Format: {"Competition Name": "https://www.youtube.com/playlist?list=..."}
-PLAYLISTS = {
-    "26/27 Premier League": "PASTE_PLAYLIST_URL_HERE",
-    # Add your other active playlists here
-}
+PLAYER_NAME_COL = 1  # Column A in Roster Database
 
 MAX_VIDEOS_PER_PLAYLIST = 5
 MAX_VIDEOS_PER_RUN = 15
-PLAYER_NAME_COL = 1  # Column A in Roster Database
+
+SOURCES = [
+    # --------------------------------------------------------------------------
+    # Sheet 1: 14oYJVnkb_r_PKOF4VC9XJ5wWF2VN7n4bwJttkWVY_pQ (2026-27)
+    # --------------------------------------------------------------------------
+    {
+        "label": "26/27 Premier League",
+        "competition": "Premier League",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLKfiOy8tEK8M",
+        "sheet_id": "14oYJVnkb_r_PKOF4VC9XJ5wWF2VN7n4bwJttkWVY_pQ",
+        "active": True,
+    },
+    {
+        "label": "26/27 La Liga",
+        "competition": "La Liga",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLcOLUPfqT1cE",
+        "sheet_id": "14oYJVnkb_r_PKOF4VC9XJ5wWF2VN7n4bwJttkWVY_pQ",
+        "active": True,
+    },
+    {
+        "label": "26/27 UEFA Champions League",
+        "competition": "UEFA Champions League",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLNZNtJzc_fnY",
+        "sheet_id": "14oYJVnkb_r_PKOF4VC9XJ5wWF2VN7n4bwJttkWVY_pQ",
+        "active": True,
+    },
+    {
+        "label": "26/27 UEFA Europa League",
+        "competition": "UEFA Europa League",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLQe4JtPjFAYI",
+        "sheet_id": "14oYJVnkb_r_PKOF4VC9XJ5wWF2VN7n4bwJttkWVY_pQ",
+        "active": True,
+    },
+    {
+        "label": "26/27 UEFA Conference League",
+        "competition": "UEFA Conference League",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLRwmMtgHUFGo",
+        "sheet_id": "14oYJVnkb_r_PKOF4VC9XJ5wWF2VN7n4bwJttkWVY_pQ",
+        "active": True,
+    },
+    {
+        "label": "26/27 Carabao Cup",
+        "competition": "Carabao Cup",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLbGdOANB4wY8",
+        "sheet_id": "14oYJVnkb_r_PKOF4VC9XJ5wWF2VN7n4bwJttkWVY_pQ",
+        "active": True,
+    },
+
+    # --------------------------------------------------------------------------
+    # Sheet 2: 1UZOSvDCDdBuZdOAs1DTRx-FmmBF8NrDFpMKftZ-PXAo (2025-26)
+    # --------------------------------------------------------------------------
+    {
+        "label": "Sheet 2 - Premier League",
+        "competition": "Premier League",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLZB-UL3wRqnA",
+        "sheet_id": "1UZOSvDCDdBuZdOAs1DTRx-FmmBF8NrDFpMKftZ-PXAo",
+        "active": True,
+    },
+    {
+        "label": "Sheet 2 - La Liga",
+        "competition": "La Liga",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLUo2L7kMV5Fs",
+        "sheet_id": "1UZOSvDCDdBuZdOAs1DTRx-FmmBF8NrDFpMKftZ-PXAo",
+        "active": True,
+    },
+    {
+        "label": "Sheet 2 - UEFA Champions League",
+        "competition": "UEFA Champions League",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLPCl8I-LpgRI",
+        "sheet_id": "1UZOSvDCDdBuZdOAs1DTRx-FmmBF8NrDFpMKftZ-PXAo",
+        "active": True,
+    },
+    {
+        "label": "Sheet 2 - UEFA Europa League",
+        "competition": "UEFA Europa League",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLcEPBJHnBoso",
+        "sheet_id": "1UZOSvDCDdBuZdOAs1DTRx-FmmBF8NrDFpMKftZ-PXAo",
+        "active": True,
+    },
+    {
+        "label": "Sheet 2 - UEFA Conference League",
+        "competition": "UEFA Conference League",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLPOS3XXhuhsM",
+        "sheet_id": "1UZOSvDCDdBuZdOAs1DTRx-FmmBF8NrDFpMKftZ-PXAo",
+        "active": True,
+    },
+    {
+        "label": "25/26 Carabao Cup",
+        "competition": "Carabao Cup",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLCzgyy0UakXM",
+        "sheet_id": "1UZOSvDCDdBuZdOAs1DTRx-FmmBF8NrDFpMKftZ-PXAo",
+        "active": True,
+    },
+    {
+        "label": "25/26 FA Cup",
+        "competition": "FA Cup",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLK9bVSQf1e1U",
+        "sheet_id": "1UZOSvDCDdBuZdOAs1DTRx-FmmBF8NrDFpMKftZ-PXAo",
+        "active": True,
+    },
+    {
+        "label": "25/26 Copa del Rey",
+        "competition": "Copa del Rey",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLT17jV0Emcf8",
+        "sheet_id": "1UZOSvDCDdBuZdOAs1DTRx-FmmBF8NrDFpMKftZ-PXAo",
+        "active": True,
+    },
+
+    # --------------------------------------------------------------------------
+    # Sheet 3: 1VLr_rUijC01Gj6cjjwlZ4Llxilg2Mzlajqc2DRrKA0o (2024-25)
+    # --------------------------------------------------------------------------
+    {
+        "label": "Sheet 3 - Premier League",
+        "competition": "Premier League",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLNMvGVSAWqUE",
+        "sheet_id": "1VLr_rUijC01Gj6cjjwlZ4Llxilg2Mzlajqc2DRrKA0o",
+        "active": True,
+    },
+    {
+        "label": "Sheet 3 - La Liga",
+        "competition": "La Liga",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLRvvZjjrAhgk",
+        "sheet_id": "1VLr_rUijC01Gj6cjjwlZ4Llxilg2Mzlajqc2DRrKA0o",
+        "active": True,
+    },
+    {
+        "label": "Sheet 3 - UEFA Champions League",
+        "competition": "UEFA Champions League",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLPataS_aEHMs",
+        "sheet_id": "1VLr_rUijC01Gj6cjjwlZ4Llxilg2Mzlajqc2DRrKA0o",
+        "active": True,
+    },
+    {
+        "label": "Sheet 3 - UEFA Europa League",
+        "competition": "UEFA Europa League",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLVrEBAZh5m1k",
+        "sheet_id": "1VLr_rUijC01Gj6cjjwlZ4Llxilg2Mzlajqc2DRrKA0o",
+        "active": True,
+    },
+    {
+        "label": "Sheet 3 - UEFA Conference League",
+        "competition": "UEFA Conference League",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLFBCYGGqvZbY",
+        "sheet_id": "1VLr_rUijC01Gj6cjjwlZ4Llxilg2Mzlajqc2DRrKA0o",
+        "active": True,
+    },
+    {
+        "label": "24/25 Carabao Cup",
+        "competition": "Carabao Cup",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLHRH7-ihVmBs",
+        "sheet_id": "1VLr_rUijC01Gj6cjjwlZ4Llxilg2Mzlajqc2DRrKA0o",
+        "active": True,
+    },
+    {
+        "label": "24/25 FA Cup",
+        "competition": "FA Cup",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLC_ZWbIAusUQ",
+        "sheet_id": "1VLr_rUijC01Gj6cjjwlZ4Llxilg2Mzlajqc2DRrKA0o",
+        "active": True,
+    },
+    {
+        "label": "24/25 Copa del Rey",
+        "competition": "Copa del Rey",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLVfXobZoQd0c",
+        "sheet_id": "1VLr_rUijC01Gj6cjjwlZ4Llxilg2Mzlajqc2DRrKA0o",
+        "active": True,
+    },
+
+    # --------------------------------------------------------------------------
+    # Sheet 4: 1q-RVpFK-9jdZ0brBA-D3V9yMQH_tP0hvebApouJZdd8 (2023-24)
+    # --------------------------------------------------------------------------
+    {
+        "label": "Sheet 4 - UEFA Champions League",
+        "competition": "UEFA Champions League",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLR8HwsHbYfaI",
+        "sheet_id": "1q-RVpFK-9jdZ0brBA-D3V9yMQH_tP0hvebApouJZdd8",
+        "active": True,
+    },
+    {
+        "label": "23/24 Carabao Cup",
+        "competition": "Carabao Cup",
+        "playlist_url": "https://www.youtube.com/playlist?list=PLCa5VZis3m_U",
+        "sheet_id": "1q-RVpFK-9jdZ0brBA-D3V9yMQH_tP0hvebApouJZdd8",
+        "active": True,
+    },
+]
 
 # ==============================================================================
 # 2. TEAM ALIASES & ROSTER TAB MAPPING
@@ -336,7 +515,7 @@ Watch the end-of-match stats screens in this football/soccer video game match an
 2. Individual player stats for every player shown.
 
 Rules:
-- Always output full official club names (e.g., "Nottingham Forest" instead of "Nott'm Forest", "Newcastle United" instead of "Newcastle Utd", "Tottenham" instead of "Spurs").
+- Output full official club names (e.g., "Nottingham Forest" instead of "Nott'm Forest", "Newcastle United" instead of "Newcastle Utd", "Tottenham" instead of "Spurs").
 - Whenever a player's full first and last name is visible or unambiguous, output the full name instead of a first initial (e.g., "Amine Adli" instead of "A. Adli").
 - Return ONLY valid JSON matching this exact schema:
 {
@@ -393,26 +572,55 @@ def extract_stats_from_video(client: genai.Client, video_url: str) -> dict:
 # ==============================================================================
 def main():
     gc = connect_google_sheets()
-    stats_sheet = gc.open_by_key(SPREADSHEET_ID)
     roster_db = gc.open_by_key(ROSTER_DB_ID)
-
-    team_log = stats_sheet.worksheet("Team Stat Log")
-    player_log = stats_sheet.worksheet("Individual Player Log")
-
-    # Track already-processed video URLs from the last column of Team Stat Log
-    existing_rows = team_log.get_all_values()
-    processed_urls = {row[-1].strip() for row in existing_rows[1:] if row and row[-1].strip()}
-
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+
+    # Cache opened sheets so each sheet_id is only fetched once per run
+    sheet_cache = {}
     total_processed = 0
 
-    for competition, playlist_url in PLAYLISTS.items():
+    for source in SOURCES:
+        if not source.get("active", True):
+            continue
+
         if total_processed >= MAX_VIDEOS_PER_RUN:
             print(f"Reached per-run cap ({MAX_VIDEOS_PER_RUN}). Stopping.")
             break
 
-        print(f"Checking playlist: {competition}")
-        entries = get_playlist_videos(playlist_url)
+        sheet_id = source["sheet_id"]
+        label = source["label"]
+        competition = source["competition"]
+        playlist_url = source["playlist_url"]
+
+        if sheet_id not in sheet_cache:
+            try:
+                ss = gc.open_by_key(sheet_id)
+                t_log = ss.worksheet("Team Stat Log")
+                p_log = ss.worksheet("Individual Player Log")
+                existing_rows = t_log.get_all_values()
+                proc_urls = {
+                    row[-1].strip()
+                    for row in existing_rows[1:]
+                    if row and row[-1].strip()
+                }
+                sheet_cache[sheet_id] = (t_log, p_log, proc_urls)
+            except Exception as e:
+                print(f"Error opening sheet '{sheet_id}' for '{label}': {e}")
+                sheet_cache[sheet_id] = None
+
+        cached = sheet_cache[sheet_id]
+        if cached is None:
+            continue
+
+        team_log, player_log, processed_urls = cached
+
+        print(f"\nChecking playlist: {label} ({competition})")
+        try:
+            entries = get_playlist_videos(playlist_url)
+        except Exception as e:
+            print(f"  Error reading playlist '{label}': {e}")
+            continue
+
         playlist_count = 0
 
         for entry in entries:
@@ -484,7 +692,7 @@ def main():
             except Exception as e:
                 print(f"  Error processing {video_url}: {e}")
 
-    print(f"Run complete. Total new videos processed: {total_processed}")
+    print(f"\nRun complete. Total new videos processed: {total_processed}")
 
 
 if __name__ == "__main__":

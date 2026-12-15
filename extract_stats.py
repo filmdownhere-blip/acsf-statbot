@@ -787,10 +787,14 @@ def main():
                 playlist_count += 1
                 total_processed += 1
                 print(f"  Done! Added {len(team_rows)} teams and {len(player_rows)} players.")
-                time.sleep(2)
+                time.sleep(13)
 
             except Exception as e:
-                print(f"  Error processing {video_url}: {e}")
+                err_msg = str(e)
+                print(f"  Error processing {video_url}: {err_msg}")
+                if "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
+                    print("Daily Gemini API quota reached. Stopping run cleanly until midnight PT (3:00 AM ET) reset.")
+                    return
 
     print(f"\nRun complete. Total new videos processed: {total_processed}")
 

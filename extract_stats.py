@@ -573,9 +573,9 @@ class MatchStats(BaseModel):
 
 
 EXTRACTION_PROMPT = """
-Review these end-of-match stats screenshots from a football/soccer video game match and extract:
+Watch the end-of-match stats screens (usually in the final 60–90 seconds) of this football/soccer video game match and extract:
 1. Team stats for both teams.
-2. Individual player stats for every player shown across both teams (deduplicate if the same player appears in multiple frames).
+2. Individual player stats for every player shown across both teams (deduplicate if the same player appears across multiple screens).
 
 Rules:
 - Read every row and column carefully so numbers do not shift across columns.
@@ -585,19 +585,14 @@ Rules:
 
 
 def extract_stats_from_video(client: genai.Client, video_url: str) -> dict:
-    frame_paths = extract_end_frames(video_url)
-    if not frame_paths:
-        raise RuntimeError("No end frames extracted from video.")
-
-    parts = []
-    for path in frame_paths:
-        with open(path, "rb") as f:
-            parts.append(types.Part.from_bytes(data=f.read(), mime_type="image/png"))
-    parts.append(types.Part(text=EXTRACTION_PROMPT))
-
     response = client.models.generate_content(
-        model="gemini-2.5-flash",
-        contents=types.Content(parts=parts),
+        model="gemini-2.5-pro",
+        contents=types.Content(
+            parts=[
+                types.Part(file_data=types.FileData(file_uri=video_url)),
+                types.Part(text=EXTRACTION_PROMPT),
+            ]
+        ),
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
             response_schema=MatchStats,

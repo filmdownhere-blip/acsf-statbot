@@ -1,6 +1,8 @@
+import glob
 import json
 import os
 import re
+import subprocess
 import time
 from difflib import get_close_matches
 
@@ -9,6 +11,7 @@ import yt_dlp
 from google import genai
 from google.genai import types
 from google.oauth2.service_account import Credentials
+from pydantic import BaseModel
 from unidecode import unidecode
 
 # ==============================================================================
@@ -506,65 +509,166 @@ def get_playlist_videos(playlist_url: str) -> list[dict]:
         return info.get("entries", []) if info else []
 
 
+def extract_end_frames(video_url: str, output_dir: str = "/tmp/frames") -> list[str]:
+    """Downloads the last 90 seconds at 1080p and saves 1 crisp PNG every 2 seconds."""
+    os.makedirs(output_dir, exist_ok=True)
+    for f in glob.glob(f"{output_dir}/*"):
+        os.remove(f)
+
+    video_path = f"{output_dir}/end_clip.mp4"
+
+    ydl_opts = {
+        "format": "bestvideo[height<=1080][ext=mp4]/best[height<=1080][ext=mp4]",
+        "outtmpl": video_path,
+        "download_ranges": yt_dlp.utils.download_range_func(
+            None, [(float("-inf"), None)]
+        ),
+        "external_downloader": "ffmpeg",
+        "external_downloader_args": {"ffmpeg_i": ["-sseof", "-90"]},
+        "quiet": True,
+    }
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        ydl.download([video_url])
+
+    subprocess.run(
+        ["ffmpeg", "-i", video_path, "-vf", "fps=0.5", f"{output_dir}/frame_%03d.png"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=True,
+    )
+    return sorted(glob.glob(f"{output_dir}/frame_*.png"))
+
+
 # ==============================================================================
-# 5. GEMINI EXTRACTION
+# 5. GEMINI EXTRACTION & VALIDATION
 # ==============================================================================
+class TeamStat(BaseModel):
+    team: str
+    goals: int
+    possession: int
+    shots: int
+    shots_on_target: int
+    xg: float
+    passes: int
+    tackles: int
+    pass_accuracy: int
+
+
+class PlayerStat(BaseModel):
+    player_name: str
+    team: str
+    match_rating: float
+    minutes_played: int
+    shots: int
+    goals: int
+    shot_accuracy: int
+    passes: int
+    assists: int
+    pass_accuracy: int
+
+
+class MatchStats(BaseModel):
+    teams: list[TeamStat]
+    players: list[PlayerStat]
+
+
 EXTRACTION_PROMPT = """
-Watch the end-of-match stats screens in this football/soccer video game match and extract:
+Review these end-of-match stats screenshots from a football/soccer video game match and extract:
 1. Team stats for both teams.
-2. Individual player stats for every player shown.
+2. Individual player stats for every player shown across both teams (deduplicate if the same player appears in multiple frames).
 
 Rules:
+- Read every row and column carefully so numbers do not shift across columns.
 - Output full official club names (e.g., "Nottingham Forest" instead of "Nott'm Forest", "Newcastle United" instead of "Newcastle Utd", "Tottenham" instead of "Spurs").
 - Whenever a player's full first and last name is visible or unambiguous, output the full name instead of a first initial (e.g., "Amine Adli" instead of "A. Adli").
-- Return ONLY valid JSON matching this exact schema:
-{
-  "teams": [
-    {
-      "team": "Team Name",
-      "goals": 0,
-      "possession": 50,
-      "shots": 0,
-      "shots_on_target": 0,
-      "xg": 0.0,
-      "passes": 0,
-      "tackles": 0,
-      "pass_accuracy": 0
-    }
-  ],
-  "players": [
-    {
-      "player_name": "Full Name",
-      "team": "Team Name",
-      "match_rating": 0.0,
-      "minutes_played": 90,
-      "shots": 0,
-      "goals": 0,
-      "shot_accuracy": 0,
-      "passes": 0,
-      "assists": 0,
-      "pass_accuracy": 0
-    }
-  ]
-}
 """
 
 
 def extract_stats_from_video(client: genai.Client, video_url: str) -> dict:
+    frame_paths = extract_end_frames(video_url)
+    if not frame_paths:
+        raise RuntimeError("No end frames extracted from video.")
+
+    parts = []
+    for path in frame_paths:
+        with open(path, "rb") as f:
+            parts.append(types.Part.from_bytes(data=f.read(), mime_type="image/png"))
+    parts.append(types.Part(text=EXTRACTION_PROMPT))
+
     response = client.models.generate_content(
-        model="gemini-2.5-flash",
-        contents=types.Content(
-            parts=[
-                types.Part(file_data=types.FileData(file_uri=video_url)),
-                types.Part(text=EXTRACTION_PROMPT),
-            ]
-        ),
+        model="gemini-2.5-pro",
+        contents=types.Content(parts=parts),
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
-            temperature=0.1,
+            response_schema=MatchStats,
+            media_resolution="MEDIA_RESOLUTION_HIGH",
+            temperature=0.0,
+            thinking_config=types.ThinkingConfig(thinking_budget=2048),
         ),
     )
     return json.loads(response.text)
+
+
+def validate_match_data(data: dict, video_url: str) -> list[str]:
+    """Returns a list of warning strings if any extracted stats look impossible."""
+    warnings = []
+    teams = data.get("teams", [])
+    players = data.get("players", [])
+
+    # 1. Check team count & possession total
+    if len(teams) != 2:
+        warnings.append(f"Expected 2 teams, got {len(teams)}")
+    else:
+        poss_sum = sum(t.get("possession", 0) for t in teams)
+        if not (99 <= poss_sum <= 101):
+            warnings.append(f"Possession sum is {poss_sum}% (expected ~100%)")
+
+    # 2. Check team shot/goal logic
+    team_goals_map = {}
+    for t in teams:
+        t_name = normalize_team(t.get("team", ""))
+        goals = t.get("goals", 0)
+        sot = t.get("shots_on_target", 0)
+        shots = t.get("shots", 0)
+        team_goals_map[t_name] = goals
+
+        if sot > shots:
+            warnings.append(f"{t_name}: shots_on_target ({sot}) > shots ({shots})")
+        if goals > sot:
+            warnings.append(f"{t_name}: goals ({goals}) > shots_on_target ({sot})")
+
+    # 3. Check player bounds and goal totals per team
+    player_goals_by_team = {}
+    for p in players:
+        p_name = p.get("player_name", "Unknown")
+        p_team = normalize_team(p.get("team", ""))
+        rating = p.get("match_rating", 0.0)
+        mins = p.get("minutes_played", 0)
+        p_goals = p.get("goals", 0)
+
+        if not (0.0 <= rating <= 10.0):
+            warnings.append(f"{p_name}: invalid rating {rating}")
+        if not (0 <= mins <= 130):
+            warnings.append(f"{p_name}: invalid minutes {mins}")
+        for pct_field in ("shot_accuracy", "pass_accuracy"):
+            val = p.get(pct_field, 0)
+            if not (0 <= val <= 100):
+                warnings.append(f"{p_name}: invalid {pct_field} ({val}%)")
+
+        player_goals_by_team[p_team] = player_goals_by_team.get(p_team, 0) + p_goals
+
+    for t_name, p_goal_sum in player_goals_by_team.items():
+        if t_name in team_goals_map and p_goal_sum > team_goals_map[t_name]:
+            warnings.append(
+                f"{t_name}: sum of player goals ({p_goal_sum}) > team goals ({team_goals_map[t_name]})"
+            )
+
+    if warnings:
+        print(f"  [!] VALIDATION WARNINGS for {video_url}:")
+        for w in warnings:
+            print(f"      - {w}")
+
+    return warnings
 
 
 # ==============================================================================
@@ -638,6 +742,7 @@ def main():
             print(f"  Processing: {entry.get('title', video_id)} ({video_url})")
             try:
                 data = extract_stats_from_video(client, video_url)
+                validate_match_data(data, video_url)
 
                 # --- Write Team Stat Log rows ---
                 team_rows = []

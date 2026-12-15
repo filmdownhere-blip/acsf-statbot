@@ -596,7 +596,7 @@ def extract_stats_from_video(client: genai.Client, video_url: str) -> dict:
     parts.append(types.Part(text=EXTRACTION_PROMPT))
 
     response = client.models.generate_content(
-        model="gemini-2.5-pro",
+        model="gemini-2.5-flash",
         contents=types.Content(parts=parts),
         config=types.GenerateContentConfig(
             response_mime_type="application/json",

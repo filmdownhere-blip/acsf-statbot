@@ -1,8 +1,6 @@
-import glob
 import json
 import os
 import re
-import subprocess
 import time
 from difflib import get_close_matches
 
@@ -509,54 +507,27 @@ def get_playlist_videos(playlist_url: str) -> list[dict]:
         return info.get("entries", []) if info else []
 
 
-def extract_end_frames(video_url: str, output_dir: str = "/tmp/frames") -> list[str]:
-    """Downloads the last 90 seconds at 1080p and saves 1 crisp PNG every 2 seconds."""
-    os.makedirs(output_dir, exist_ok=True)
-    for f in glob.glob(f"{output_dir}/*"):
-        os.remove(f)
-
-    video_path = f"{output_dir}/end_clip.mp4"
-
-    ydl_opts = {
-        "format": "bestvideo[height<=1080][ext=mp4]/best[height<=1080][ext=mp4]",
-        "outtmpl": video_path,
-        "download_ranges": yt_dlp.utils.download_range_func(
-            None, [(float("-inf"), None)]
-        ),
-        "external_downloader": "ffmpeg",
-        "external_downloader_args": {"ffmpeg_i": ["-sseof", "-90"]},
-        "quiet": True,
-    }
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        ydl.download([video_url])
-
-    subprocess.run(
-        ["ffmpeg", "-i", video_path, "-vf", "fps=0.5", f"{output_dir}/frame_%03d.png"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=True,
-    )
-    return sorted(glob.glob(f"{output_dir}/frame_*.png"))
-
-
 # ==============================================================================
 # 5. GEMINI EXTRACTION & VALIDATION
 # ==============================================================================
 class TeamStat(BaseModel):
     team: str
-    goals: int
+    opponent: str
     possession: int
+    ball_recovery_time_sec: float
     shots: int
-    shots_on_target: int
     xg: float
+    xga: float
     passes: int
-    tackles: int
-    pass_accuracy: int
+    penalty_kicks: int
+    avg_distance_covered_km: float
+    avg_distance_sprinted_km: float
 
 
 class PlayerStat(BaseModel):
     player_name: str
     team: str
+    opponent: str
     match_rating: float
     minutes_played: int
     shots: int
@@ -565,6 +536,19 @@ class PlayerStat(BaseModel):
     passes: int
     assists: int
     pass_accuracy: int
+    dribbles: int
+    dribble_success_rate: int
+    tackles: int
+    tackle_success_rate: int
+    offsides: int
+    fouls_committed: int
+    possession_won: int
+    possession_lost: int
+    distance_covered_km: float
+    distance_sprinted_km: float
+    saves: int
+    yellow_cards: int
+    red_cards: int
 
 
 class MatchStats(BaseModel):
@@ -586,7 +570,7 @@ Rules:
 
 def extract_stats_from_video(client: genai.Client, video_url: str) -> dict:
     response = client.models.generate_content(
-        model="gemini-3.8-flash",  # <-- Updated from retired gemini-2.5-pro
+        model="gemini-3.8-flash",
         contents=types.Content(
             parts=[
                 types.Part(file_data=types.FileData(file_uri=video_url)),
@@ -618,45 +602,20 @@ def validate_match_data(data: dict, video_url: str) -> list[str]:
         if not (99 <= poss_sum <= 101):
             warnings.append(f"Possession sum is {poss_sum}% (expected ~100%)")
 
-    # 2. Check team shot/goal logic
-    team_goals_map = {}
-    for t in teams:
-        t_name = normalize_team(t.get("team", ""))
-        goals = t.get("goals", 0)
-        sot = t.get("shots_on_target", 0)
-        shots = t.get("shots", 0)
-        team_goals_map[t_name] = goals
-
-        if sot > shots:
-            warnings.append(f"{t_name}: shots_on_target ({sot}) > shots ({shots})")
-        if goals > sot:
-            warnings.append(f"{t_name}: goals ({goals}) > shots_on_target ({sot})")
-
-    # 3. Check player bounds and goal totals per team
-    player_goals_by_team = {}
+    # 2. Check player bounds
     for p in players:
         p_name = p.get("player_name", "Unknown")
-        p_team = normalize_team(p.get("team", ""))
         rating = p.get("match_rating", 0.0)
         mins = p.get("minutes_played", 0)
-        p_goals = p.get("goals", 0)
 
         if not (0.0 <= rating <= 10.0):
             warnings.append(f"{p_name}: invalid rating {rating}")
         if not (0 <= mins <= 130):
             warnings.append(f"{p_name}: invalid minutes {mins}")
-        for pct_field in ("shot_accuracy", "pass_accuracy"):
+        for pct_field in ("shot_accuracy", "pass_accuracy", "dribble_success_rate", "tackle_success_rate"):
             val = p.get(pct_field, 0)
             if not (0 <= val <= 100):
                 warnings.append(f"{p_name}: invalid {pct_field} ({val}%)")
-
-        player_goals_by_team[p_team] = player_goals_by_team.get(p_team, 0) + p_goals
-
-    for t_name, p_goal_sum in player_goals_by_team.items():
-        if t_name in team_goals_map and p_goal_sum > team_goals_map[t_name]:
-            warnings.append(
-                f"{t_name}: sum of player goals ({p_goal_sum}) > team goals ({team_goals_map[t_name]})"
-            )
 
     if warnings:
         print(f"  [!] VALIDATION WARNINGS for {video_url}:")
@@ -696,11 +655,13 @@ def main():
                 ss = gc.open_by_key(sheet_id)
                 t_log = ss.worksheet("Team Stat Log")
                 p_log = ss.worksheet("Individual Player Log")
-                existing_rows = t_log.get_all_values()
+                t_rows = t_log.get_all_values()
+                p_rows = p_log.get_all_values()
                 proc_urls = {
-                    row[-1].strip()
-                    for row in existing_rows[1:]
-                    if row and row[-1].strip()
+                    cell.strip()
+                    for row in (t_rows[1:] + p_rows[1:])
+                    for cell in row
+                    if "youtube.com/watch?v=" in cell
                 }
                 sheet_cache[sheet_id] = (t_log, p_log, proc_urls)
             except Exception as e:
@@ -743,17 +704,20 @@ def main():
                 team_rows = []
                 for t in data.get("teams", []):
                     clean_team = normalize_team(t.get("team", ""))
+                    clean_opp = normalize_team(t.get("opponent", ""))
                     team_rows.append([
                         clean_team,
+                        clean_opp,
                         competition,
-                        t.get("goals", 0),
                         t.get("possession", 0),
+                        t.get("ball_recovery_time_sec", 0.0),
                         t.get("shots", 0),
-                        t.get("shots_on_target", 0),
                         t.get("xg", 0.0),
+                        t.get("xga", 0.0),
                         t.get("passes", 0),
-                        t.get("tackles", 0),
-                        t.get("pass_accuracy", 0),
+                        t.get("penalty_kicks", 0),
+                        t.get("avg_distance_covered_km", 0.0),
+                        t.get("avg_distance_sprinted_km", 0.0),
                         video_url,
                     ])
                 if team_rows:
@@ -763,6 +727,7 @@ def main():
                 player_rows = []
                 for p in data.get("players", []):
                     clean_team = normalize_team(p.get("team", ""))
+                    clean_opp = normalize_team(p.get("opponent", ""))
                     clean_player = resolve_player_from_roster(
                         p.get("player_name", ""), clean_team, roster_db
                     )
@@ -770,6 +735,7 @@ def main():
                         clean_player,
                         clean_team,
                         competition,
+                        clean_opp,
                         p.get("match_rating", 0.0),
                         p.get("minutes_played", 0),
                         p.get("shots", 0),
@@ -778,6 +744,19 @@ def main():
                         p.get("passes", 0),
                         p.get("assists", 0),
                         p.get("pass_accuracy", 0),
+                        p.get("dribbles", 0),
+                        p.get("dribble_success_rate", 0),
+                        p.get("tackles", 0),
+                        p.get("tackle_success_rate", 0),
+                        p.get("offsides", 0),
+                        p.get("fouls_committed", 0),
+                        p.get("possession_won", 0),
+                        p.get("possession_lost", 0),
+                        p.get("distance_covered_km", 0.0),
+                        p.get("distance_sprinted_km", 0.0),
+                        p.get("saves", 0),
+                        p.get("yellow_cards", 0),
+                        p.get("red_cards", 0),
                         video_url,
                     ])
                 if player_rows:
